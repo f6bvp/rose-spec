@@ -1,0 +1,35 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a protocol specification, calm and exact, like a well-set technical standard.
+   IDEA: the printed spec sheet: ruled tables, hex dumps set like listings, margins for status.
+   PICTURE: the annotated Call Request listing and the packet tables carry the page.
+   COLOUR and TYPE: stone ground, black ink, brick accent for headings rules; Schibsted Grotesk, JetBrains Mono.
+   LAYOUT: one reading column up to 860px, contents row on top, tables full column width. */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#ffffff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#57514a,#a59d93);--rule:light-dark(#cfc9c0,#3a352f);--acc:light-dark(#c8371e,#ef6a4f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+main,header#title-block-header,nav#TOC{max-width:860px;margin:0 auto;padding:0 max(4vw,16px)}
+header#title-block-header{padding-top:clamp(28px,5vw,64px)}
+h1.title{font-size:clamp(32px,5vw,48px);line-height:1.05;text-wrap:balance;margin:0 0 .3em}
+nav#TOC{background:var(--panel);border-top:3px solid var(--acc);padding-block:14px;margin-block:20px 8px}
+nav#TOC ul{list-style:none;margin:0;padding-left:0;columns:2 260px;column-gap:28px}
+nav#TOC ul ul{display:none}
+nav#TOC li{break-inside:avoid;padding:2px 0}
+a{color:var(--acc)}
+h2{font-size:26px;line-height:1.15;margin:2.2em 0 .5em;padding-top:.5em;border-top:1px solid var(--rule)}
+h3{font-size:19px;margin:1.6em 0 .4em}
+h4{font-size:16.5px;margin:1.3em 0 .3em}
+p,li{max-width:70ch}
+code{font:14px/1.4 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+pre{background:var(--panel);border-left:3px solid var(--acc);padding:12px 14px;overflow-x:auto}
+pre code{overflow-wrap:normal;white-space:pre}
+table{border-collapse:collapse;width:100%;background:var(--panel);margin:1em 0;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:7px 10px;border-bottom:1px solid var(--rule)}
+th{border-bottom:2px solid var(--ink);font-weight:700}
+strong{font-weight:700}
+@media(max-width:600px){body{font-size:16px}table{font-size:13px}th,td{padding:6px}nav#TOC ul{columns:1}}
+</style>
