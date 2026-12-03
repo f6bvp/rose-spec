@@ -746,7 +746,9 @@ These services are not part of ROSE:
 - the white pages (WP-0 calls).
 
 Their protocols are described in a separate document of the FPAC
-documentation.
+documentation, "FPAC application protocols":
+<https://f6bvp.org/fpac-protocols.html>, and `doc/fpac-protocols.md` in
+the `fpac-4.2` branch of <https://github.com/f6bvp/fpac>.
 
 ## Annex C. Sources
 
