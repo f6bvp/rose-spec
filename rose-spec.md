@@ -1,6 +1,6 @@
 # ROSE packet layer: a descriptive specification
 
-Draft 1, 3 December 2026.
+Draft 2, 30 December 2026.
 Bernard Pidoux, F6BVP.
 
 ## Status of this document
@@ -87,6 +87,13 @@ Each ROSE packet is carried in one I frame.
 A packet longer than the AX.25 frame size of the link is carried with
 AX.25 segmentation (PID 0x08) and reassembled by AX.25 before it reaches
 ROSE.
+**Linux** hands its packets to AX.25 with a limit of 260 bytes, whatever
+the frame size set on the port (256 by default): a ROSE packet of up to
+260 bytes goes in one I frame, a longer one is segmented.
+Neither the frame size nor the segmentation is negotiated with the
+neighbour.
+An implementation that accepts at most 256 bytes in an I frame must
+allow for this on a link to a Linux switch.
 
 The AX.25 callsigns of the link are the ROSE callsigns of the two
 switches.
@@ -217,7 +224,8 @@ The address length byte gives the number of digits of the calling
 address (high nibble) and of the called address (low nibble); both are
 always 10, hence 0xAA.
 
-Linux drops a Call Request whose byte 3 is not 0xAA.
+Linux drops, without an answer, a Call Request whose byte 3 is not 0xAA
+or that ends before the facilities length.
 
 No user data follows the facilities in any packet of the capture.
 
@@ -264,11 +272,18 @@ A receiver skips a facility it does not know, using this rule.
 - In 0xEF, an address whose H bit (bit 7 of its SSID byte) is set is a
   digipeater on the calling side; one whose H bit is clear is on the
   called side.
-  Linux accepts up to 6 digipeaters in all, sends 0xEF before 0xEB and
-  0xE9, and keeps sending 0xEB and 0xE9 for older switches.
+  A Linux application can name up to 6 digipeaters in all for a call.
+  Linux sends 0xEF before 0xEB and 0xE9, and keeps sending 0xEB and 0xE9
+  for older switches.
   When 0xEF is present, Linux ignores 0xEB and 0xE9.
-- Linux parses 0xED and 0xEE and hands them to applications; it does
-  not generate them.
+- With exactly 6 digipeaters, Linux (December 2026) sends a wrong 0xEF:
+  L is 42, but only 5 addresses (35 bytes) follow.
+  The receiver then reads the next facility as the sixth address, and
+  the call is normally refused, by Linux too.
+  With 5 digipeaters or fewer the facility is right.
+- Linux decodes 0xED and 0xEE when they are present in a Call Request,
+  but no application can read them (the request `SIOCRSGFACILITIES` is
+  defined and not implemented), and it does not generate them.
 
 The ROSE set is sent only when there is something to put in it.
 In practice every Call Request carries at least the routing tag.
@@ -286,6 +301,9 @@ Order of the facilities:
 | 0xCB | calling address and callsign |
 
 Both are always present, 0xC9 first.
+Linux does not check it: a Call Request without them is relayed as it
+came, and at the called switch it is refused as a call that no
+application takes (cause 0x05, diagnostic 120).
 Each one carries an address in the form of an OSI network service access
 point (NSAP), followed by the callsign as text:
 
@@ -311,7 +329,8 @@ point (NSAP), followed by the callsign as text:
   An SSID of two digits adds one byte to the text, 1 to L and 2 to
   byte 2.
 
-**Linux** refuses an address facility with L below 10 or above 20.
+**Linux** refuses an address facility with L below 10 or above 20 (cause
+0x03, diagnostic 76).
 
 #### 5.4.3 Example
 
@@ -351,10 +370,13 @@ call from F6BVP-3 at 2080175520 to F6KKR-8 at 2080178520:
   packet.
   **Linux** never sets it: it sends one packet for each message the
   application writes, of the length written; one write of 700 bytes is
-  sent as one 704-byte packet, carried by AX.25 segmentation.
+  sent as one 703-byte packet, carried by AX.25 segmentation.
   The code to split messages with the M bit has existed in the kernel
   since the 1990s, but it has never been compiled.
-  Linux does not look at the M bit on reception either.
+  Linux does not look at the M bit on reception either: the application
+  gets each packet as a separate message, and cannot know that the bit
+  was set.
+  A Linux transit switch passes the bit on unchanged.
 - In the capture, user data goes up to 250 bytes: applications such as
   FPAC write at most that much at a time.
 
@@ -396,7 +418,11 @@ ignores a shorter one; it never sends one.
 Interrupt carries one or more bytes of urgent user data outside the
 flow control; it is answered by Interrupt Confirmation.
 **RATS** handles both in the data transfer state.
-**Linux** neither sends nor handles them.
+**Linux** neither sends nor handles them on a call that ends at a local
+application: the packet is ignored, and no Interrupt Confirmation comes
+back.
+The same goes for any packet type it does not know.
+A Linux transit switch relays these packets like any other.
 
 ## 6. Logical channels
 
@@ -429,6 +455,9 @@ highest channel.
 **Linux** decides the roles with the Restart Request: the switch that
 *received* a Restart Request with cause 0x00 searches upwards from 1;
 the switch that sent it searches downwards from its maximum.
+When both send a Restart Request at the same moment, both have received
+one and both search upwards; the two can then choose the same channel
+(section 6.3).
 The maximum is the `maximum_virtual_circuits` setting, 50 by default.
 In the capture, channels 1 to 5 and 44 to 50 are the ones in use.
 
@@ -439,11 +468,17 @@ In the capture, channels 1 to 5 and 44 to 50 are the ones in use.
 A Call Request on a logical channel that is already in use on that link
 replaces the old call: the neighbour has obviously lost it.
 **Linux** releases the local call it had there (an application sees it
-end with cause 0x05), or clears the other half of the through route,
-then handles the new Call Request.
+end with cause 0x05), without sending anything for it, or clears the
+other half of the through route (cause 0x05, diagnostic 0), then handles
+the new Call Request.
+It does the same when its own call on that channel is still waiting for
+Call Accepted, that is, when two Call Requests cross on one channel: the
+Linux call is given up for the one that arrives.
+In that case (December 2026) the application is not told that its call
+failed: `connect()` returns without an error, and the next write fails.
 
 For a packet other than a Call Request on a logical channel with no call,
-see section 7.8.
+see section 7.9.
 
 ## 7. Procedures
 
@@ -498,7 +533,9 @@ relays it:
    entries first (longest mask), and takes the first neighbour of the
    matching entry whose link is restarted;
    **Linux** keeps up to three neighbours per entry, in order of
-   preference;
+   preference, and goes on to the less specific entries when no
+   neighbour of an entry has its link restarted; it does not bring a
+   link up in order to relay a call;
 2. it picks a free logical channel on the link to that neighbour;
 3. it records a through route: incoming link and logical channel,
    outgoing link and logical channel, plus the routing tag, calling
@@ -511,6 +548,8 @@ From then on, every packet that comes in on one logical channel of the
 through route is sent out on the other one, with only the logical
 channel changed.
 The through route is removed when the Clear Confirmation goes through.
+**Linux** relays the other packets whatever their length and their type,
+known or not.
 
 **Linux** refuses to relay when its `routing_control` setting is 0:
 the call is cleared with cause 0x0D, diagnostic 0.
@@ -520,6 +559,7 @@ Errors when relaying:
 | Situation | Clear Request sent back |
 |---|---|
 | no route to the called address | cause 0x0D, diagnostic 0 |
+| a route exists, but no neighbour has its link restarted | **Linux** (December 2026): cause 0x0D, diagnostic 0, as with no route; for a call from a local application, cause 0x09 if the links failed recently |
 | no free logical channel toward the next switch | cause 0x05, diagnostic 71 |
 | loop detected (section 7.5) | cause 0x0D, diagnostic 120 |
 | facilities that cannot be decoded | cause 0x03, diagnostic 76 |
@@ -545,6 +585,8 @@ with cause 0x0D, diagnostic 120.
 
 Each hop has its own flow control, modulo 8, with a window of W packets
 (**Linux**: `window_size`, 7 by default).
+The window is not negotiated: it should have the same value on both
+sides of a hop.
 
 - A switch numbers the Data packets it sends with P(S), starting from 0.
 - It may have at most W packets not yet acknowledged.
@@ -571,9 +613,19 @@ point without clearing the call.
 On both sides, P(S) and P(R) start again from 0, and the side that had
 unacknowledged Data packets sends them again.
 Data in transit at that moment may be lost or, at worst, duplicated.
+**Linux** does not read the cause and the diagnostic of the Reset
+Request, and does not tell the application that the call was reset.
+
+Interworking note: a switch that resets a call because it refuses a Data
+packet (too long, for example) receives the same packet again after the
+reset, and the two can go on without end.
+Clearing the call avoids this.
 
 The receiver answers with Reset Confirmation.
 If none comes before T2 runs out, the sender clears the call.
+When two Reset Requests cross, each one ends the reset of the other
+side; **Linux** answers with a Reset Confirmation all the same, and
+ignores the one it receives after the end of the reset.
 
 A transit switch relays Reset Request and Reset Confirmation like any
 other packet, so that the reset reaches the other end.
@@ -589,6 +641,8 @@ Either end, or any switch on the path, can clear a call:
 
 When both sides send Clear Request at the same time, each one takes the
 Clear Request of the other as the end of the call.
+**Linux** still answers it with a Clear Confirmation, which reaches a
+neighbour that may already have freed the channel.
 
 **Linux** does not send the Clear Request again when T3 runs out: it
 frees the call locally.
@@ -626,6 +680,7 @@ channel with a Clear Confirmation can loop endlessly against an older
 Linux switch with `routing_control` set to 0, which answers each Clear
 Confirmation with a Clear Request.
 For this reason current Linux does not confirm.
+The neighbour then keeps the channel until its own T3 runs out.
 
 ### 7.10 Link failure
 

@@ -1,6 +1,6 @@
 # Couche paquet de ROSE : une spécification descriptive
 
-Version 1, 3 décembre 2026.
+Version 2, 30 décembre 2026.
 Bernard Pidoux, F6BVP.
 Traduction française du texte anglais « ROSE packet layer: a descriptive
 specification » ; en cas de doute, le texte anglais fait foi.
@@ -95,6 +95,14 @@ Chaque paquet ROSE est transporté dans une trame I.
 Un paquet plus long que la taille de trame AX.25 du lien est transporté
 par la segmentation d'AX.25 (PID 0x08), et réassemblé par AX.25 avant
 d'arriver à ROSE.
+**Linux** remet ses paquets à AX.25 avec une limite de 260 octets,
+quelle que soit la taille de trame réglée sur le port (256 par défaut) :
+un paquet ROSE de 260 octets au plus part dans une seule trame I, un
+paquet plus long est segmenté.
+Ni la taille de trame ni la segmentation ne sont négociées avec le
+voisin.
+Une implémentation qui accepte au plus 256 octets dans une trame I doit
+en tenir compte sur un lien vers un commutateur Linux.
 
 Les indicatifs AX.25 du lien sont les indicatifs ROSE des deux
 commutateurs.
@@ -234,7 +242,8 @@ L'octet des longueurs d'adresses donne le nombre de chiffres de l'adresse
 appelante (demi-octet de poids fort) et de l'adresse appelée (demi-octet
 de poids faible) ; les deux valent toujours 10, d'où 0xAA.
 
-Linux ignore un Call Request dont l'octet 3 n'est pas 0xAA.
+Linux ignore, sans répondre, un Call Request dont l'octet 3 n'est pas
+0xAA, ou qui s'arrête avant la longueur des facilities.
 
 Aucune donnée utilisateur ne suit les facilities dans les paquets de la
 capture.
@@ -285,11 +294,19 @@ règle.
 - Dans 0xEF, une adresse dont le bit H (bit 7 de son octet de SSID) est à
   1 est un digipeater du côté appelant ; une adresse dont le bit H est à
   0 est du côté appelé.
-  Linux accepte jusqu'à 6 digipeaters en tout, envoie 0xEF avant 0xEB et
-  0xE9, et continue d'envoyer 0xEB et 0xE9 pour les commutateurs plus
-  anciens.
+  Une application Linux peut donner jusqu'à 6 digipeaters en tout pour un
+  appel.
+  Linux envoie 0xEF avant 0xEB et 0xE9, et continue d'envoyer 0xEB et
+  0xE9 pour les commutateurs plus anciens.
   Quand 0xEF est présent, Linux ignore 0xEB et 0xE9.
-- Linux décode 0xED et 0xEE et les transmet aux applications ; il ne les
+- Avec exactement 6 digipeaters, Linux (décembre 2026) envoie une 0xEF
+  fausse : L vaut 42, mais 5 adresses seulement (35 octets) suivent.
+  Le récepteur prend alors la facility suivante pour la sixième adresse,
+  et l'appel est normalement refusé, par Linux aussi.
+  Avec 5 digipeaters ou moins, la facility est juste.
+- Linux décode 0xED et 0xEE quand elles sont présentes dans un Call
+  Request, mais aucune application ne peut les lire (la requête
+  `SIOCRSGFACILITIES` est définie et n'est pas réalisée), et il ne les
   produit pas.
 
 Le jeu ROSE n'est envoyé que s'il y a quelque chose à y mettre.
@@ -308,6 +325,9 @@ Ordre des facilities :
 | 0xCB | adresse et indicatif appelants |
 
 Les deux sont toujours présentes, 0xC9 en premier.
+Linux ne le vérifie pas : un Call Request qui ne les porte pas est
+relayé tel quel, et au commutateur appelé il est refusé comme un appel
+qu'aucune application ne prend (cause 0x05, diagnostic 120).
 Chacune porte une adresse sous la forme d'un point d'accès au service de
 réseau OSI (NSAP), suivie de l'indicatif en texte :
 
@@ -335,7 +355,7 @@ réseau OSI (NSAP), suivie de l'indicatif en texte :
   l'octet 2.
 
 **Linux** refuse une facility d'adresse dont L est inférieur à 10 ou
-supérieur à 20.
+supérieur à 20 (cause 0x03, diagnostic 76).
 
 #### 5.4.3 Exemple
 
@@ -377,11 +397,14 @@ appel de F6BVP-3 à l'adresse 2080175520 vers F6KKR-8 à l'adresse
   suivant.
   **Linux** ne le met jamais : il envoie un paquet pour chaque message
   que l'application écrit, de la longueur écrite ; une écriture de 700
-  octets part en un seul paquet de 704 octets, transporté par la
+  octets part en un seul paquet de 703 octets, transporté par la
   segmentation d'AX.25.
   Le code qui découpe les messages avec le bit M existe dans le noyau
   depuis les années 1990, mais il n'a jamais été compilé.
-  Linux ne regarde pas non plus le bit M à la réception.
+  Linux ne regarde pas non plus le bit M à la réception : l'application
+  reçoit chaque paquet comme un message séparé, et ne peut pas savoir
+  que le bit était mis.
+  Un commutateur de transit Linux transmet le bit sans le changer.
 - Dans la capture, les données utilisateur vont jusqu'à 250 octets : les
   applications comme FPAC n'écrivent pas plus à la fois.
 
@@ -425,7 +448,11 @@ Interrupt transporte un ou plusieurs octets de données utilisateur
 urgentes, en dehors du contrôle de flux ; il reçoit en réponse un
 Interrupt Confirmation.
 **RATS** traite les deux dans l'état de transfert de données.
-**Linux** ne les envoie pas et ne les traite pas.
+**Linux** ne les envoie pas et ne les traite pas dans un appel qui se
+termine à une application locale : le paquet est ignoré, et aucun
+Interrupt Confirmation ne revient.
+Il en va de même pour tout type de paquet qu'il ne connaît pas.
+Un commutateur de transit Linux relaie ces paquets comme les autres.
 
 ## 6. Voies logiques
 
@@ -459,6 +486,9 @@ sa voie la plus haute.
 *reçu* un Restart Request de cause 0x00 cherche en montant à partir
 de 1 ; celui qui l'a envoyé cherche en descendant à partir de son
 maximum.
+Quand les deux envoient un Restart Request au même moment, chacun en a
+reçu un et les deux cherchent en montant ; ils peuvent alors choisir la
+même voie (section 6.3).
 Le maximum est le réglage `maximum_virtual_circuits`, 50 par défaut.
 Dans la capture, les voies 1 à 5 et 44 à 50 sont celles qui servent.
 
@@ -469,8 +499,16 @@ Dans la capture, les voies 1 à 5 et 44 à 50 sont celles qui servent.
 Un Call Request sur une voie logique déjà occupée sur ce lien remplace
 l'ancien appel : le voisin l'a manifestement perdu.
 **Linux** libère l'appel local qu'il avait sur cette voie (une
-application le voit se terminer avec la cause 0x05), ou libère l'autre
-moitié de la route de transit, puis traite le nouveau Call Request.
+application le voit se terminer avec la cause 0x05), sans rien envoyer
+pour lui, ou libère l'autre moitié de la route de transit (cause 0x05,
+diagnostic 0), puis traite le nouveau Call Request.
+Il fait de même quand son propre appel sur cette voie attend encore le
+Call Accepted, c'est-à-dire quand deux Call Request se croisent sur une
+même voie : l'appel de Linux est abandonné au profit de celui qui
+arrive.
+Dans ce cas (décembre 2026), l'application n'est pas avertie de l'échec
+de son appel : `connect()` se termine sans erreur, et l'écriture
+suivante échoue.
 
 Pour un paquet autre qu'un Call Request sur une voie logique sans appel,
 voir la section 7.9.
@@ -529,7 +567,9 @@ le relaie :
    les plus précises d'abord (masque le plus long), et prend le premier
    voisin de l'entrée trouvée dont le lien est redémarré ;
    **Linux** garde jusqu'à trois voisins par entrée, par ordre de
-   préférence ;
+   préférence, et passe aux entrées moins précises quand aucun voisin
+   d'une entrée n'a son lien redémarré ; il n'établit pas un lien pour
+   relayer un appel ;
 2. il choisit une voie logique libre sur le lien vers ce voisin ;
 3. il enregistre une route de transit : lien et voie logique entrants,
    lien et voie logique sortants, ainsi que la marque de routage,
@@ -541,6 +581,8 @@ le relaie :
 Ensuite, tout paquet qui arrive sur une voie logique de la route de
 transit repart sur l'autre, seule la voie logique étant changée.
 La route de transit est supprimée au passage du Clear Confirmation.
+**Linux** relaie les autres paquets quels que soient leur longueur et
+leur type, connu ou non.
 
 **Linux** refuse de relayer quand son réglage `routing_control` vaut 0 :
 l'appel est libéré avec la cause 0x0D, diagnostic 0.
@@ -550,6 +592,7 @@ Erreurs au relais :
 | Situation | Clear Request renvoyé |
 |---|---|
 | aucune route vers l'adresse appelée | cause 0x0D, diagnostic 0 |
+| une route existe, mais aucun voisin n'a son lien redémarré | **Linux** (décembre 2026) : cause 0x0D, diagnostic 0, comme sans route ; pour un appel d'une application locale, cause 0x09 si les liens sont tombés récemment |
 | aucune voie logique libre vers le commutateur suivant | cause 0x05, diagnostic 71 |
 | boucle détectée (section 7.5) | cause 0x0D, diagnostic 120 |
 | facilities impossibles à décoder | cause 0x03, diagnostic 76 |
@@ -575,6 +618,8 @@ le libère avec la cause 0x0D, diagnostic 120.
 
 Chaque saut a son propre contrôle de flux, modulo 8, avec une fenêtre de
 W paquets (**Linux** : `window_size`, 7 par défaut).
+La fenêtre n'est pas négociée : elle devrait avoir la même valeur des
+deux côtés d'un saut.
 
 - Un commutateur numérote les paquets de données qu'il envoie avec P(S),
   à partir de 0.
@@ -604,9 +649,19 @@ Des deux côtés, P(S) et P(R) repartent de 0, et le côté qui avait des
 paquets de données non acquittés les renvoie.
 Les données en cours d'acheminement à ce moment peuvent être perdues ou,
 au pire, dupliquées.
+**Linux** ne lit pas la cause ni le diagnostic du Reset Request, et
+n'avertit pas l'application que l'appel a subi un reset.
+
+Note d'interfonctionnement : un commutateur qui fait un reset parce qu'il
+refuse un paquet de données (trop long, par exemple) reçoit le même
+paquet après le reset, et l'échange peut continuer sans fin.
+Libérer l'appel évite cela.
 
 Le récepteur répond par un Reset Confirmation.
 Si aucun n'arrive avant l'expiration de T2, l'émetteur libère l'appel.
+Quand deux Reset Request se croisent, chacun termine le reset de l'autre
+côté ; **Linux** répond quand même par un Reset Confirmation, et ignore
+celui qu'il reçoit après la fin du reset.
 
 Un commutateur de transit relaie Reset Request et Reset Confirmation
 comme tout autre paquet, pour que le reset atteigne l'autre extrémité.
@@ -624,6 +679,8 @@ un appel :
 
 Quand les deux côtés envoient un Clear Request en même temps, chacun
 prend le Clear Request de l'autre comme la fin de l'appel.
+**Linux** y répond quand même par un Clear Confirmation, qui arrive chez
+un voisin qui a peut-être déjà libéré la voie.
 
 **Linux** ne renvoie pas le Clear Request quand T3 expire : il libère
 l'appel localement.
@@ -661,6 +718,7 @@ sur une voie inconnue par un Clear Confirmation peut boucler sans fin
 avec un commutateur Linux plus ancien réglé avec `routing_control` à 0,
 qui répond à chaque Clear Confirmation par un Clear Request.
 C'est pourquoi le Linux actuel ne confirme pas.
+Le voisin garde alors la voie jusqu'à l'expiration de son propre T3.
 
 ### 7.10 Panne de lien
 
